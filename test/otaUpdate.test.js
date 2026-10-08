@@ -16,9 +16,9 @@ test('allows only AJO GitHub release APKs', () => {
 
 test('v3.3.45: OTA version and code are bumped', async () => {
   const ota = await import('../src/api/otaUpdate.js');
-  assert.equal(ota.CURRENT_APP_VERSION, '3.3.45');
-  assert.equal(ota.CURRENT_VERSION_CODE, 202);
-  assert.equal(ota.compareVersions('3.3.45', '3.3.41'), 1);
-  assert.equal(ota.compareVersions('3.3.41', '3.3.45'), -1);
-  assert.equal(ota.compareVersions('3.3.45', '3.3.45'), 0);
+  assert.equal(ota.CURRENT_APP_VERSION, '3.3.46');
+  assert.equal(ota.CURRENT_VERSION_CODE, 214);
+  assert.equal(ota.compareVersions('3.3.46', '3.3.41'), 1);
+  assert.equal(ota.compareVersions('3.3.41', '3.3.46'), -1);
+  assert.equal(ota.compareVersions('3.3.46', '3.3.46'), 0);
 });

@@ -57,6 +57,7 @@ export default function App() {
   const [bollywoodItems, setBollywoodItems] = useState([]);
   const [hollywoodItems, setHollywoodItems] = useState([]);
   const [serialsItems, setSerialsItems] = useState([]);
+  const [moviboxItems, setMoviboxItems] = useState([]);
   const [docuItems, setDocuItems] = useState([]);
   const [animeItems, setAnimeItems] = useState([]);
   const [networkItems, setNetworkItems] = useState([]);
@@ -116,19 +117,38 @@ export default function App() {
       setContinueWatching(getWatchHistory());
       refreshFavorites();
 
-      const [live, bolly, holly, serials] = await Promise.allSettled([
+      const [live, aggLive, bolly, holly, serials, movibox] = await Promise.allSettled([
         getLiveBroadcasts(),
+        getLiveChannels(),
         getBollywoodCatalog(6), // Pre-load Bollywood movies (120+ titles)
         getHollywoodCatalog(6), // Pre-load Hollywood movies (120+ titles)
-        getSerialsCatalog(6)    // Pre-load Series (120+ titles)
+        getSerialsCatalog(6),   // Pre-load Series (120+ titles)
+        import('./api/movibox').then((m) => m.getMoviboxCatalog()).catch(() => [])
       ]);
 
-      const lList = live.status === 'fulfilled' && Array.isArray(live.value) ? live.value : [];
+      const oldLive = live.status === 'fulfilled' && Array.isArray(live.value) ? live.value : [];
+      const agg = aggLive.status === 'fulfilled' && Array.isArray(aggLive.value) ? aggLive.value : [];
+      const seenLive = new Map();
+      for (const ch of agg) {
+        const key = String(ch.title_en || ch.title || '').toLowerCase().trim();
+        if (key) seenLive.set(key, ch);
+      }
+      for (const ch of oldLive) {
+        const key = String(ch.title_en || ch.title || '').toLowerCase().trim();
+        if (!key || seenLive.has(key)) continue;
+        seenLive.set(key, ch);
+      }
+      const lList = Array.from(seenLive.values());
       const bList = bolly.status === 'fulfilled' && Array.isArray(bolly.value) ? bolly.value : [];
       const hList = holly.status === 'fulfilled' && Array.isArray(holly.value) ? holly.value : [];
       const sList = serials.status === 'fulfilled' && Array.isArray(serials.value) ? serials.value : [];
 
       setLiveItems(lList);
+      if (movibox.status === 'fulfilled') {
+        import('./api/movibox').then((m) => {
+          setMoviboxItems((movibox.value || []).map(m.normalizeMovibox).filter(Boolean).slice(0, 30));
+        }).catch(() => {});
+      }
       
       // Categorize Live Channels
       const sports = lList.filter(c => 
@@ -279,7 +299,7 @@ export default function App() {
   // The extra args used to be dropped, so a tapped episode relied on being passed as
   // `item` itself. Merge the picked episode's S/E numbers onto the playback item and
   // drop the series-level (S1E1) server pick so every mirror binds the real episode.
-  const handleStartPlayback = useCallback((item, server, episodes = [], episodeIndex = 0) => {
+  const handleStartPlayback = useCallback(async (item, server, episodes = [], episodeIndex = 0) => {
     setSelectedItem(null);
     const pickedEpisode = Array.isArray(episodes) && episodes.length > 0
       ? (episodes[episodeIndex] || null)
@@ -287,8 +307,23 @@ export default function App() {
     const playItem = pickedEpisode && pickedEpisode !== item
       ? { ...item, ...pickedEpisode, tmdb_id: pickedEpisode.tmdb_id || item.tmdb_id, imdb_id: pickedEpisode.imdb_id || item.imdb_id }
       : item;
+    let allServers = [];
+    try {
+      if (playItem?.moviboxId) {
+        const { getMoviboxStreams } = await import('./api/movibox');
+        const streams = await getMoviboxStreams(playItem, null);
+        allServers = streams.map((s, i) => ({
+          id: `movibox-${s.resolution}-${i}`,
+          name: `Movibox ${s.resolution}p${Number(s.resolution) >= 1080 ? ' HD' : ''}`,
+          url: s.url,
+          source: 'mp4',
+          quality: `${s.resolution}p`,
+          provider: 'movibox'
+        }));
+      }
+    } catch {}
     const chosenPlayer = server || playItem.players?.[0] || playItem.player?.[0] || (playItem.url ? { url: playItem.url, source: 'm3u8' } : null);
-    setActivePlayback({ item: playItem, server: chosenPlayer });
+    setActivePlayback({ item: playItem, server: chosenPlayer, allServers });
   }, []);
 
   const handleCardClick = useCallback((item) => {
@@ -586,6 +621,14 @@ export default function App() {
             )}
 
             {/* ⚔️ ANIME & ANIMATION VAULT */}
+            {moviboxItems.length > 0 && (
+              <MediaRail 
+                title="🎬 Movibox — Full Catalog, Direct HD"
+                items={moviboxItems}
+                landscape={false}
+                onSelectItem={handleCardClick}
+              />
+            )}
             {animeItems.length > 0 && (
               <MediaRail 
                 title="⚔️ Anime Vault (4K Ultra HD)" 
@@ -621,6 +664,7 @@ export default function App() {
         <TVPlayer
           item={activePlayback.item}
           server={activePlayback.server}
+          allServers={activePlayback.allServers || []}
           channels={liveItems}
           onSelectChannel={(ch) => handleStartPlayback(ch, ch.players?.[0] || ch.player?.[0])}
           onClose={handleClosePlayer}

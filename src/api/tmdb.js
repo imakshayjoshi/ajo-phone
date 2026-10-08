@@ -12,11 +12,32 @@
  * Rate limit: ~50 req/s is fine; we cache aggressively in localStorage.
  */
 
-const TMDB_API = 'https://api.themoviedb.org/3';
+const TMDB_API = (() => {
+  // v3.12.62: the Fire TV stick's DNS/route to api.themoviedb.org is broken
+  // (curl 000s; every other CDN works), which silently gutted the catalog to
+  // the thin local list. Route TMDB through our VPS proxy on the same origin
+  // that already serves health.json + channels (traefik -> ajo-tmdb :3005,
+  // IPv6-first with retry — see /root/ajo-tmdb-proxy.py on 72.60.220.246).
+  // A global switch lets tests or a fixed-stick future flip it back.
+  try {
+    if (typeof window !== 'undefined' && window.__AJO_USE_DIRECT_TMDB) {
+      return 'https://api.themoviedb.org/3';
+    }
+  } catch {}
+  return 'https://new.ajo.co.in/tmdb';
+})();
+const TMDB_IMG = (() => {
+  try {
+    if (typeof window !== 'undefined' && window.__AJO_USE_DIRECT_TMDB) {
+      return 'https://image.tmdb.org/t/p';
+    }
+  } catch {}
+  // posters through the same proxy (traefik /tmdbimg -> :3005 -> image.tmdb.org)
+  return 'https://new.ajo.co.in/tmdbimg/t/p';
+})();
 // Primary key extracted from FilmPlus; fallback = phone's existing public key
 const TMDB_KEYS = ['5b458cad0b474d21129c717626038657', '4e44d9029b1270a757cddc766a1bcb63'];
 const TMDB_KEY = TMDB_KEYS[0];
-const TMDB_IMG = 'https://image.tmdb.org/t/p';
 
 const CACHE_PREFIX = 'ajo_tmdb_';
 const CACHE_TTL = 6 * 60 * 60 * 1000; // 6h
@@ -311,18 +332,45 @@ export async function searchExactMedia(title, type = 'movie', year = null) {
  * Non-blocking friendly: returns the item unchanged on any failure.
  */
 export async function enrichWithImdb(item) {
+  // v3.12.59: PLAY-START BUDGET. This call sits on the critical path of
+  // every play. Previously two sequential TMDB round-trips (search + find)
+  // with NO deadline: a slow TMDB could hold the play button for 16s+.
+  // Now the whole enrichment races a 2.5s timer — losing the race returns
+  // the item unchanged; the missing imdb_id just means fewer mirrors this
+  // click (generateUniversalServers works from tmdb_id too, and the next
+  // play attempt hits the cache).
+  return Promise.race([
+    enrichWithImdbInner(item),
+    new Promise((resolve) => setTimeout(() => resolve(item), 2500))
+  ]);
+}
+
+async function enrichWithImdbInner(item) {
   try {
     if (!item) return item;
-    const mediaType = item.type === 'series' || item.category === 'serials' ? 'tv' : 'movie';
+    const isSeries = item.type === 'series'
+      || item.category === 'serials'
+      || item.type === 'serial'
+      || item.type === 'tv'
+      || Boolean(item.season_number)
+      || Boolean(item.episode_number)
+      || (typeof item.id === 'string' && item.id.startsWith('tmdb-ep-'));
+    const mediaType = isSeries ? 'tv' : 'movie';
     let tmdbId = item.tmdb_id;
-    if (!tmdbId && typeof item.id === 'string' && item.id.startsWith('tmdb-')) {
-      const parts = item.id.split('-');
-      const candidate = parts[parts.length - 1];
-      if (/^\d+$/.test(candidate)) tmdbId = Number(candidate);
+    if (!tmdbId && typeof item.id === 'string') {
+      if (item.id.startsWith('tmdb-ep-')) {
+        const parts = item.id.split('-');
+        if (parts[2] && /^\d+$/.test(parts[2])) tmdbId = Number(parts[2]);
+      } else if (item.id.startsWith('tmdb-')) {
+        const parts = item.id.split('-');
+        const candidate = parts[parts.length - 1];
+        if (/^\d+$/.test(candidate)) tmdbId = Number(candidate);
+      }
     }
     // If no verified tmdb_id, search TMDB by title!
-    if (!tmdbId && item.title) {
-      const resolved = await searchExactMedia(item.title, mediaType, item.year);
+    const searchTitle = item.series_title || (item.season_number || item.episode_number ? item.title?.split(' - S')[0] : item.title);
+    if (!tmdbId && searchTitle) {
+      const resolved = await searchExactMedia(searchTitle, mediaType, item.year);
       if (resolved) {
         tmdbId = resolved;
         item.tmdb_id = resolved;

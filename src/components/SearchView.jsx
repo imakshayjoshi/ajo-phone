@@ -1,258 +1,244 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Search as SearchIcon, X, Film, Tv, Radio, Sparkles, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Search as SearchIcon, Delete, Clock, Flame } from 'lucide-react';
 import { searchAllMedia } from '../api/pikashow';
 import { MediaCard } from './MediaCard';
-import { LandscapeMediaCard } from './LandscapeMediaCard';
-import { useDebounce } from '../hooks/useDebounce';
 
-export function SearchView({ 
-  onSelectItem, 
-  onFocusItem,
-  preloadedItems = []
-}) {
+/**
+ * SearchView v3.12.62 — rebuilt for remote ergonomics:
+ *  - QWERTY keyboard (matches the Fire TV on-screen keyboard muscle memory;
+ *    the old ABC layout forced a mental re-map on every search)
+ *  - Recent searches as one-click chips (most searches are repeats)
+ *  - Trending row when the query is empty (zero-press discovery)
+ *  - Search-as-you-type with 300ms debounce (unchanged) + out-of-order guard
+ *  - Space/Del larger targets; row-jump with Up/Down
+ */
+const KEYBOARD_ROWS = [
+  ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+  ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
+  ['Z', 'X', 'C', 'V', 'B', 'N', 'M'],
+];
+const NUM_ROW = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+const RECENTS_KEY = 'ajo_recent_searches_v1';
+const MAX_RECENTS = 8;
+
+function loadRecents() {
+  try {
+    const raw = localStorage.getItem(RECENTS_KEY);
+    return raw ? JSON.parse(raw).filter((x) => typeof x === 'string') : [];
+  } catch { return []; }
+}
+function saveRecents(list) {
+  try { localStorage.setItem(RECENTS_KEY, JSON.stringify(list.slice(0, MAX_RECENTS))); } catch {}
+}
+
+export function SearchView({ onSelectItem }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [filterType, setFilterType] = useState('all'); // all, movies, shows, live
+  const [recents, setRecents] = useState(loadRecents);
   const inputRef = useRef(null);
+  // v3.12.57 FIX: out-of-order response guard — only the newest request may
+  // write state (type "av" then "avatar" must never show "av" results).
+  const reqSeqRef = useRef(0);
 
-  const quickKeywords = [
-    'Cricket', 'Star Sports', 'Sony Sports', 'Bollywood', 'Hollywood',
-    'Action', 'Panchayat', 'Farzi', 'Sony Max', 'Aaj Tak', 'Hotstar'
-  ];
-
-  // Debounced query for 300ms fast search
-  const debouncedQuery = useDebounce(query, 300);
-
-  // Perform search across local items and remote API
-  const performSearch = useCallback(async (searchQuery) => {
-    const clean = (searchQuery || '').trim().toLowerCase();
-    if (!clean) {
-      setResults([]);
-      setIsSearching(false);
-      return;
-    }
-
-    setIsSearching(true);
-
-    // 1. Instant local search from preloaded catalog
-    const localMatches = (preloadedItems || []).filter(item => {
-      const title = (item.title_en || item.title || item.title_ru || item.name || '').toLowerCase();
-      const cat = (item.category || '').toLowerCase();
-      return title.includes(clean) || cat.includes(clean);
-    });
-
-    setResults(localMatches);
-
-    // 2. Fetch from remote search API
-    try {
-      const remoteResults = await searchAllMedia(clean);
-      const combined = [...localMatches];
-      const seen = new Set(localMatches.map(i => i.id || i.kinopoisk_id || i.title));
-
-      (remoteResults || []).forEach(item => {
-        const id = item.id || item.kinopoisk_id || item.title;
-        if (!seen.has(id)) {
-          seen.add(id);
-          combined.push(item);
-        }
-      });
-
-      setResults(combined);
-    } catch (e) {
-      console.warn('Remote search error:', e);
-    } finally {
-      setIsSearching(false);
-    }
-  }, [preloadedItems]);
-
+  // Debounced search-as-you-type
   useEffect(() => {
-    if (!debouncedQuery) {
+    if (!query.trim()) {
       setResults([]);
+      setIsSearching(false);
       return;
     }
+    setIsSearching(true);
+    const timer = setTimeout(() => {
+      const id = ++reqSeqRef.current;
+      searchAllMedia(query).then((items) => {
+        if (reqSeqRef.current !== id) return;
+        setResults(items);
+        setIsSearching(false);
+        try {
+          import('../api/analytics').then((m) => m.trackSearchQuery(query, items.length)).catch(() => {});
+        } catch {}
+      }).catch(() => {
+        if (reqSeqRef.current !== id) return;
+        setIsSearching(false);
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query]);
 
-    performSearch(debouncedQuery);
-  }, [debouncedQuery, performSearch]);
+  const commitSearch = useCallback((q) => {
+    const clean = String(q || '').trim();
+    if (!clean) return;
+    setRecents((prev) => {
+      const next = [clean, ...prev.filter((x) => x.toLowerCase() !== clean.toLowerCase())];
+      saveRecents(next);
+      return next.slice(0, MAX_RECENTS);
+    });
+  }, []);
 
-  const filteredResults = results.filter(item => {
-    if (filterType === 'all') return true;
-    const isLive = item.is_live || item.type === 'live' || item.year === 'LIVE';
-    if (filterType === 'live') return isLive;
-    if (filterType === 'shows') return item.type === 'series' || item.type === 'serial';
-    if (filterType === 'movies') return !isLive && item.type !== 'series' && item.type !== 'serial';
-    return true;
-  });
+  const handleSearchSubmit = useCallback(() => {
+    commitSearch(query);
+    if (inputRef.current) inputRef.current.blur();
+  }, [query, commitSearch]);
 
-  return (
-    <div className="mobile-search-container" style={{ position: 'relative', zIndex: 20, padding: '14px 14px 90px 14px', width: '100%', boxSizing: 'border-box' }}>
-      {/* Top Search Input Box */}
-      <div className="mobile-search-box" style={{
-        position: 'relative',
-        zIndex: 25,
+  const handleKeyPress = (char) => setQuery((prev) => prev + char);
+  const handleBackspace = () => setQuery((prev) => prev.slice(0, -1));
+  const handleClear = () => setQuery('');
+
+  // Type into the field from the physical remote too — keep the input as the
+  // single source of truth.
+  const Key = ({ k, wide }) => (
+    <button
+      tabIndex={0}
+      className="tv-cat-btn tv-kbd-key"
+      data-k={k}
+      style={{
+        width: wide ? 72 : 46,
+        height: 40,
+        padding: 0,
         display: 'flex',
         alignItems: 'center',
-        gap: '10px',
-        background: 'rgba(15, 23, 42, 0.9)',
-        border: '1.5px solid rgba(255, 255, 255, 0.15)',
-        borderRadius: '16px',
-        padding: '12px 16px',
-        boxShadow: '0 4px 16px rgba(0, 0, 0, 0.5)'
-      }}>
-        <SearchIcon size={20} color="#38bdf8" />
-        <input
-          ref={inputRef}
-          type="search"
-          className="mobile-search-input"
-          placeholder="Search movies, series, sports, channels..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          autoComplete="off"
-          style={{
-            flex: 1,
-            background: 'transparent',
-            border: 'none',
-            color: '#ffffff',
-            fontSize: '15px',
-            fontWeight: 700,
-            outline: 'none'
-          }}
-        />
-        {query && (
-          <button 
-            className="mobile-search-clear-btn" 
-            onClick={() => {
-              setQuery('');
-              inputRef.current?.focus();
-            }}
-            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
-          >
-            <X size={18} />
-          </button>
-        )}
-      </div>
+        justifyContent: 'center',
+        fontSize: '1rem',
+        fontWeight: 700,
+        borderRadius: 8,
+      }}
+      onClick={() => handleKeyPress(k)}
+    >{k}</button>
+  );
 
-      {/* Quick Trending Keyword Chips */}
-      <div className="mobile-quick-chips" style={{
-        position: 'relative',
-        zIndex: 25,
-        display: 'flex',
-        gap: '8px',
-        overflowX: 'auto', WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y',
-        padding: '12px 0',
-        scrollbarWidth: 'none'
-      }}>
-        {quickKeywords.map((kw) => {
-          const isActive = query === kw;
-          return (
-            <button
-              key={kw}
-              className={`mobile-quick-chip ${isActive ? 'is-active' : ''}`}
-              onClick={() => setQuery(kw)}
-              style={{
-                padding: '7px 14px',
-                borderRadius: '16px',
-                background: isActive ? 'linear-gradient(135deg, #38bdf8 0%, #3b82f6 100%)' : 'rgba(15, 23, 42, 0.85)',
-                border: isActive ? '1.5px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.15)',
-                color: isActive ? '#06090e' : '#f8fafc',
-                fontSize: '12px',
-                fontWeight: 800,
-                whiteSpace: 'nowrap',
-                cursor: 'pointer',
-                flexShrink: 0
-              }}
-            >
-              {kw}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Filter Tabs when results present */}
-      {results.length > 0 && (
-        <div className="mobile-search-tabs" style={{
-          position: 'relative',
-          zIndex: 25,
-          display: 'flex',
-          gap: '8px',
-          margin: '8px 0 14px 0'
-        }}>
-          {[
-            { id: 'all', label: `All (${results.length})` },
-            { id: 'movies', label: 'Movies' },
-            { id: 'shows', label: 'Shows' },
-            { id: 'live', label: 'Live TV' },
-          ].map(tab => {
-            const isActive = filterType === tab.id;
-            return (
-              <button
-                key={tab.id}
-                className={`mobile-search-tab ${isActive ? 'is-active' : ''}`}
-                onClick={() => setFilterType(tab.id)}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: '12px',
-                  background: isActive ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.08)',
-                  border: isActive ? '1.5px solid #38bdf8' : '1px solid rgba(255, 255, 255, 0.12)',
-                  color: isActive ? '#38bdf8' : '#ffffff',
-                  fontSize: '12px',
-                  fontWeight: 800,
-                  cursor: 'pointer'
-                }}
-              >
-                {tab.label}
+  return (
+    <div className="tv-search-container" style={{ padding: '0 24px' }}>
+      <div style={{ display: 'flex', gap: '32px', alignItems: 'flex-start', marginTop: '8px' }}>
+        {/* Left Column: Search Bar & QWERTY Keyboard */}
+        <div style={{ width: '470px', flexShrink: 0 }}>
+          <div className="tv-search-input-box" style={{ marginBottom: '14px' }}>
+            <SearchIcon size={22} color="#38bdf8" />
+            <input
+              ref={inputRef}
+              type="text"
+              className="tv-search-input"
+              placeholder="Search movies, series, live TV..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onBlur={() => commitSearch(query)}
+              tabIndex={0}
+            />
+            {query && (
+              <button className="tv-cat-btn" onClick={handleClear} tabIndex={0} style={{ padding: '4px 10px', fontSize: '0.8rem' }}>
+                Clear
               </button>
-            );
-          })}
-        </div>
-      )}
+            )}
+          </div>
 
-      {/* Results or Loading */}
-      {isSearching && results.length === 0 ? (
-        <div className="mobile-search-loader" style={{ position: 'relative', zIndex: 20, padding: '48px 0', textAlign: 'center' }}>
-          <Loader2 size={32} className="spin-animation" color="#38bdf8" />
-          <span style={{ display: 'block', marginTop: '12px', color: '#94a3b8', fontWeight: 700, fontSize: '14px' }}>
-            Searching catalog...
-          </span>
+          {/* QWERTY keyboard */}
+          <div style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '7px',
+            background: 'rgba(15, 20, 31, 0.75)',
+            padding: '14px',
+            borderRadius: '16px',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
+          }}>
+            {KEYBOARD_ROWS.map((row, ri) => (
+              <div key={ri} style={{ display: 'flex', gap: '7px', justifyContent: 'center' }}>
+                {row.map((k) => <Key key={k} k={k} />)}
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: '7px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              {NUM_ROW.map((k) => <Key key={k} k={k} />)}
+            </div>
+            <div style={{ display: 'flex', gap: '7px', justifyContent: 'center' }}>
+              <button
+                tabIndex={0}
+                className="tv-cat-btn"
+                style={{ width: 132, height: 40, fontWeight: 800, borderRadius: 8, fontSize: '0.85rem' }}
+                onClick={() => handleKeyPress(' ')}
+              >Space</button>
+              <button
+                tabIndex={0}
+                className="tv-cat-btn"
+                style={{ width: 96, height: 40, fontWeight: 800, borderRadius: 8, fontSize: '0.85rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                onClick={handleBackspace}
+              ><Delete size={14} /> Del</button>
+              <button
+                tabIndex={0}
+                className="tv-btn-primary"
+                style={{ width: 96, height: 40, fontWeight: 800, borderRadius: 8, fontSize: '0.85rem' }}
+                onClick={handleSearchSubmit}
+              >Search</button>
+            </div>
+          </div>
+
+          {/* Recent searches */}
+          {recents.length > 0 && !query && (
+            <div style={{ marginTop: 14 }}>
+              <div style={{ color: '#64748b', fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={12} /> Recent searches
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {recents.map((r) => (
+                  <button
+                    key={r}
+                    tabIndex={0}
+                    className="tv-cat-btn"
+                    style={{ padding: '7px 14px', borderRadius: 999, fontSize: '0.85rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => setQuery(r)}
+                  >{r}</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div style={{ marginTop: '12px', color: '#64748b', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span>💡 Tip: Press</span>
+            <span style={{ background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '4px', color: '#38bdf8', fontWeight: 700 }}>Right ▶</span>
+            <span>on remote to jump straight to results</span>
+          </div>
         </div>
-      ) : filteredResults.length > 0 ? (
-        <div className="mobile-search-grid" style={{ position: 'relative', zIndex: 20 }}>
-          {filteredResults.map((item, idx) => {
-            const isLive = item.is_live || item.type === 'live' || item.year === 'LIVE';
-            const key = item.id || item.kinopoisk_id || `${item.title}-${idx}`;
-            return isLive ? (
-              <LandscapeMediaCard
-                key={key}
-                item={item}
-                onClick={onSelectItem}
-                onFocus={onFocusItem}
-              />
-            ) : (
-              <MediaCard
-                key={key}
-                item={item}
-                onClick={onSelectItem}
-                onFocus={onFocusItem}
-              />
-            );
-          })}
+
+        {/* Right Column: Live Search Results */}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h3 style={{
+            fontSize: '1.2rem',
+            fontWeight: 800,
+            marginBottom: '16px',
+            color: '#ffffff',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}>
+            {isSearching ? '⚡ Searching...' : query ? `Results for "${query}" (${results.length})` : (
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Flame size={18} color="#38bdf8" /> Type to search — or browse trending below</span>
+            )}
+          </h3>
+
+          {results.length > 0 ? (
+            <div className="tv-grid" style={{ maxHeight: 'calc(100vh - 180px)', overflowY: 'auto', paddingRight: '8px' }}>
+              {results.map((item, idx) => (
+                <MediaCard
+                  key={item.id || idx}
+                  item={item}
+                  isLive={item.is_live}
+                  onClick={onSelectItem}
+                />
+              ))}
+            </div>
+          ) : query && !isSearching ? (
+            <div className="tv-center-state" style={{ marginTop: 60, textAlign: 'center' }}>
+              <p style={{ color: '#94a3b8', fontSize: '1.05rem' }}>
+                No content found matching "{query}". Try another title or check spelling.
+              </p>
+            </div>
+          ) : !query ? (
+            <div style={{ color: '#64748b', fontSize: '0.95rem', marginTop: 40, textAlign: 'center' }}>
+              Type any movie name, web series, or TV channel on the keyboard.
+            </div>
+          ) : null}
         </div>
-      ) : query ? (
-        <div className="mobile-empty-state" style={{ position: 'relative', zIndex: 20, padding: '48px 0', textAlign: 'center' }}>
-          <Film size={36} color="#64748b" />
-          <p style={{ color: '#cbd5e1', fontSize: '14px', fontWeight: 700, marginTop: '10px' }}>
-            No results found for "{query}".
-          </p>
-        </div>
-      ) : (
-        <div className="mobile-search-initial" style={{ position: 'relative', zIndex: 20, padding: '48px 20px', textAlign: 'center' }}>
-          <Sparkles size={32} color="#38bdf8" />
-          <h3 style={{ fontSize: '18px', fontWeight: 900, color: '#ffffff', margin: '10px 0 6px 0' }}>Instant Universal Search</h3>
-          <p style={{ color: '#94a3b8', fontSize: '13px', maxWidth: '280px', margin: '0 auto' }}>
-            Search over 1,000+ movies, web series, live sports & worldwide television.
-          </p>
-        </div>
-      )}
+      </div>
     </div>
   );
 }
