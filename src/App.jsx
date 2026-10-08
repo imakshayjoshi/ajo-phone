@@ -117,12 +117,14 @@ export default function App() {
       setContinueWatching(getWatchHistory());
       refreshFavorites();
 
-      const [live, aggLive, bolly, holly, serials, movibox] = await Promise.allSettled([
+      const [live, aggLive, bolly, holly, serials, deepMovies, deepSeries, movibox] = await Promise.allSettled([
         getLiveBroadcasts(),
         getLiveChannels(),
-        getBollywoodCatalog(6), // Pre-load Bollywood movies (120+ titles)
-        getHollywoodCatalog(6), // Pre-load Hollywood movies (120+ titles)
-        getSerialsCatalog(6),   // Pre-load Series (120+ titles)
+        getBollywoodCatalog(6), // Pre-load Bollywood movies
+        getHollywoodCatalog(6), // Pre-load Hollywood movies
+        getSerialsCatalog(6),   // Pre-load Series
+        getTmdbCatalogDeep('movie', 30),
+        getTmdbCatalogDeep('tv', 30),
         import('./api/movibox').then((m) => m.getMoviboxCatalog()).catch(() => [])
       ]);
 
@@ -144,9 +146,11 @@ export default function App() {
       const sList = serials.status === 'fulfilled' && Array.isArray(serials.value) ? serials.value : [];
 
       setLiveItems(lList);
+      if (deepMovies.status === 'fulfilled') setHollywoodItems((prev) => [...prev, ...(deepMovies.value || [])]);
+      if (deepSeries.status === 'fulfilled') setSerialsItems((prev) => [...prev, ...(deepSeries.value || [])]);
       if (movibox.status === 'fulfilled') {
         import('./api/movibox').then((m) => {
-          setMoviboxItems((movibox.value || []).map(m.normalizeMovibox).filter(Boolean).slice(0, 30));
+          setMoviboxItems((movibox.value || []).map(m.normalizeMovibox).filter(Boolean));
         }).catch(() => {});
       }
       
@@ -350,7 +354,7 @@ export default function App() {
 
   // Combined In-Memory Media for Instant Search
   const allPreloadedMedia = useMemo(() => {
-    return [...bollywoodItems, ...hollywoodItems, ...serialsItems, ...liveItems];
+    return [...bollywoodItems, ...hollywoodItems, ...serialsItems, ...moviboxItems, ...liveItems];
   }, [bollywoodItems, hollywoodItems, serialsItems, liveItems]);
 
   return (
@@ -446,7 +450,7 @@ export default function App() {
             title="Movies & Documentaries (4K UHD)"
             icon={Film}
             type="movies"
-            items={[...bollywoodItems, ...hollywoodItems, ...(Array.isArray(docuItems) ? docuItems.filter(d => d && d.type === 'movie') : [])]}
+            items={[...moviboxItems.filter(i => i.type !== 'series'), ...bollywoodItems, ...hollywoodItems, ...(Array.isArray(docuItems) ? docuItems.filter(d => d && d.type === 'movie') : [])]}
             onSelectItem={handleCardClick}
             onLoadMore={handleLoadMoreMovies}
             hasMore={hasMoreMovies}
@@ -458,6 +462,7 @@ export default function App() {
             icon={Tv}
             type="shows"
             items={[
+              ...moviboxItems.filter(i => i.type === 'series'),
               ...serialsItems, 
               ...(Array.isArray(docuItems) ? docuItems : []), 
               ...(Array.isArray(animeItems) ? animeItems : []), 

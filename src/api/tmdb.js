@@ -167,6 +167,32 @@ export async function getTmdbCatalog(kind = 'movie', list = 'popular', page = 1)
 }
 
 /**
+ * v3.12.65: deep catalog loader. getTmdbCatalog() returns ONE page (20
+ * titles), so the Movies/Series tabs were stuck at "a few" even though TMDB
+ * has the full library behind page 2..N. This walks `maxPages` pages in
+ * batches and calls onPage after every batch so the grid fills progressively
+ * instead of waiting for every request.
+ */
+export async function getTmdbCatalogDeep(kind = 'movie', maxPages = 30, onPage = null) {
+  const all = [];
+  const BATCH = 5;
+  for (let start = 1; start <= maxPages; start += BATCH) {
+    const pages = [];
+    for (let page = start; page < Math.min(start + BATCH, maxPages + 1); page += 1) pages.push(page);
+    const groups = await Promise.allSettled(
+      pages.map((page) => getTmdbCatalog(kind, 'popular', page))
+    );
+    for (const group of groups) {
+      if (group.status === 'fulfilled' && Array.isArray(group.value)) all.push(...group.value);
+    }
+    if (onPage) {
+      try { onPage(all.slice()); } catch {}
+    }
+  }
+  return all;
+}
+
+/**
  * "Because you watched X" — TMDB recommendations for a title.
  * mediaType: 'movie' | 'tv'; tmdbId: numeric TMDB id.
  */
