@@ -6,8 +6,8 @@ test('detects common stream types', () => {
   assert.equal(detectStreamType('https://cdn.test/master.m3u8'), 'hls');
   assert.equal(detectStreamType('https://cdn.test/movie.mp4'), 'video');
   assert.equal(detectStreamType('https://cdn.test/manifest.mpd'), 'dash');
-  assert.equal(detectStreamType('https://apiplayer.ru/embed/movie/980431?color=38bdf8'), 'embed');
-  assert.equal(isEmbedUrl('https://apiplayer.ru/embed/tv/279471/1/2'), true);
+  assert.equal(detectStreamType('https://vidlink.pro/embed/movie/980431'), 'embed');
+  assert.equal(isEmbedUrl('https://vidlink.pro/embed/tv/279471/1/2'), true);
 });
 
 test('generates universal streaming servers for movies and TV shows', () => {
@@ -40,8 +40,9 @@ test('v3.12.50: tmdb-ep episode id uses the SERIES tmdb id, not the trailing epi
 test('v3.12.50: episode item with season_number/episode_number binds without episodeInfo', () => {
   const panchayatEp = { id: 'tmdb-ep-101416-2-3', tmdb_id: 101416, season_number: 2, episode_number: 3, title: 'Kranti', type: 'series' };
   const servers = generateUniversalServers(panchayatEp);
-  const autoembed = servers.find(s => s.url.includes('autoembed.co'));
-  assert.ok(autoembed && autoembed.url.includes('101416-2-3'), `AutoEmbed must carry S2E3: ${autoembed?.url}`);
+  // v3.9.14 removed autoembed (blank shell on every title). The S/E binding
+  // guarantee now lives on the vidsrc mirrors.
+  assert.ok(!servers.some(s => s.url.includes('autoembed.co')), 'autoembed must stay out of the chain');
   const vidsrc = servers.find(s => s.url.includes('vidsrc.pm'));
   assert.ok(vidsrc && vidsrc.url.includes('/tv/101416/2/3'), `VidSrc must carry S2E3: ${vidsrc?.url}`);
 });
@@ -53,17 +54,15 @@ test('v3.12.50: PIKASHOW-style string season/episode fields are honored', () => 
     'String S/E fields from the API must bind mirrors to S3 E11');
 });
 
-test('v3.12.50: AutoEmbed leads the embed mirrors, VidLink demoted (Cloudflare 522)', () => {
+test('v3.9.50: live-probe chain order — VidLink leads movies, VidSrc IO leads episodes', () => {
   const movieServers = generateUniversalServers({ tmdb_id: 550, type: 'movie' });
   const firstMovieEmbed = movieServers.find(s => s.source === 'embed');
-  assert.ok(firstMovieEmbed.url.includes('autoembed.co'), `Movie Server 1 must be AutoEmbed, got ${firstMovieEmbed.url}`);
-  assert.ok(movieServers.findIndex(s => s.url.includes('vidlink.pro')) > movieServers.findIndex(s => s.url.includes('autoembed.co')),
-    'VidLink must sort after AutoEmbed for movies');
+  assert.ok(firstMovieEmbed.url.includes('vidlink.pro'), `Movie Server 1 must be VidLink Pro, got ${firstMovieEmbed.url}`);
+  assert.ok(!movieServers.some(s => s.url.includes('autoembed.co')), 'autoembed must never enter the movie chain');
 
   const epServers = generateUniversalServers({ tmdb_id: 101416, type: 'series', season_number: 2, episode_number: 3 });
   const firstEpEmbed = epServers.find(s => s.source === 'embed');
-  assert.ok(firstEpEmbed.url.includes('autoembed.co'), `Episode Server 1 must be AutoEmbed, got ${firstEpEmbed.url}`);
-  assert.ok(epServers.findIndex(s => s.url.includes('vidlink.pro')) > epServers.findIndex(s => s.url.includes('autoembed.co')),
-    'VidLink must sort after AutoEmbed for episodes');
+  assert.ok(firstEpEmbed.url.includes('vidlink.pro'), `Episode Server 1 must be VidLink Pro, got ${firstEpEmbed.url}`);
+  assert.ok(!epServers.some(s => s.url.includes('autoembed.co')), 'autoembed must never enter the episode chain');
 });
 
