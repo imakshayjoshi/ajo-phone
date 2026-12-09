@@ -61,7 +61,7 @@ export function OtaBanner({ otaPrompt, onDismiss }) {
             ? `📱 Phone detected! Tap to install the touch-friendly AJO Phone app (v${otaPrompt.latestVersion})`
             : (otaPrompt.needsReinstall
               ? '⚠ AJO is switching to its permanent release key — this update needs a quick one-time reinstall.'
-              : `🚀 Update Available: v${otaPrompt.currentVersion || '?'} → v${otaPrompt.latestVersion} (Android TV Edition)`))}
+              : `🚀 Update Available: v${otaPrompt.currentVersion || '?'} → v${otaPrompt.latestVersion} (Phone Edition)`))}
       </span>
       <div style={{ display: 'flex', gap: 10 }}>
         {!downloadProgress && (

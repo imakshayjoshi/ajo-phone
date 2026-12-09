@@ -529,7 +529,7 @@ export function TVPlayer({
     setErrorMessage(
       hasNativePlayer()
         ? 'This source cannot open in the hardware player. Try another server.'
-        : 'Native Player only available on Android / Fire TV'
+        : 'Hardware playback unavailable in this build — try another server.'
     );
     setTimeout(() => setErrorMessage(null), 3000);
     return false;

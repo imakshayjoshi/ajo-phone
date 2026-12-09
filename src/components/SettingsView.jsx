@@ -391,7 +391,7 @@ export function SettingsView() {
           Storage & RAM Optimization
         </h2>
         <p className="tv-settings-desc">
-          Clear temporary metadata cache, playlists, and history to free up memory on 1GB RAM Fire TV devices.
+          Clear temporary metadata cache, playlists, and history to free up storage on this phone.
         </p>
 
         <button
@@ -418,10 +418,10 @@ export function SettingsView() {
           Playback Engine Status
         </h2>
         <div style={{ color: '#94a3b8', fontSize: '0.9rem', lineHeight: 1.6 }}>
-          <p>• <strong>Video Pipeline:</strong> Hardware Direct SurfaceView (Z-MediaOverlay)</p>
+          <p>• <strong>Video Pipeline:</strong> WebView hls.js + embed players (adaptive HLS/MP4)</p>
           <p>• <strong>Decoder Fallback:</strong> Automatic H.264/H.265 Hardware to Software</p>
           <p>• <strong>Buffer Optimization:</strong> Ultra-Low Latency Live Buffer (30+ Mbps Optimized)</p>
-          <p>• <strong>Target Architecture:</strong> Fire OS 5/6/7 / Android TV 5.1+</p>
+          <p>• <strong>Target Architecture:</strong> Android 7.0+ (API 24) · targetSdk 36</p>
         </div>
       </div>
     </div>

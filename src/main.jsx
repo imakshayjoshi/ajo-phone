@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './utils/nativePlayer'; // Force execution of side-effects to bind window.__ajoEmbedPreflightResult
 import { initAnalytics, setAnalyticsVersion } from './api/analytics';
+import './mobile-experience.css';
 import { CURRENT_APP_VERSION } from './api/otaUpdate';
 
 // v3.12.74: analytics was defined but never initialized — app_boot events only
@@ -116,7 +117,7 @@ class ErrorBoundary extends React.Component {
           padding: '40px',
           textAlign: 'center'
         }}>
-          <h1 style={{ fontSize: '32px', marginBottom: '16px', color: '#f87171' }}>AJO TV Recovery</h1>
+          <h1 style={{ fontSize: '32px', marginBottom: '16px', color: '#f87171' }}>AJO Recovery</h1>
           <p style={{ color: '#94a3b8', maxWidth: '600px', marginBottom: '28px', lineHeight: '1.6' }}>
             {this.state.error?.message || "An unexpected error occurred while loading this view."}
           </p>

@@ -122,7 +122,7 @@ export function SplashScreen({ onDone }) {
     >
       <img
         src="/ajo-logo.png"
-        alt="AJO TV"
+        alt="AJO"
         style={{ width: 'min(62vmin, 560px)', height: 'min(62vmin, 560px)', objectFit: 'contain' }}
       />
     </div>

@@ -1,5 +1,5 @@
-export const CURRENT_APP_VERSION = '3.9.53';
-export const CURRENT_VERSION_CODE = 280;
+export const CURRENT_APP_VERSION = '3.9.60';
+export const CURRENT_VERSION_CODE = 288;
 const MANIFEST_SOURCES = [
   'https://raw.githubusercontent.com/imakshayjoshi/ajo-releases/main/version.json',
   'https://cdn.jsdelivr.net/gh/imakshayjoshi/ajo-releases@main/version.json',
